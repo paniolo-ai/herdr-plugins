@@ -93,42 +93,10 @@ export function fmtDur(secs) {
   return `${Math.floor(h / 24)}d${h % 24}h`;
 }
 
-// Devin account quotas via the SeatManagement GetUserStatus RPC.
-// Cached in USAGE_CACHE for USAGE_TTL_MS; returns null on failure.
+// Retired: Devin quota collection moved to `paniolo-quota` + `paniolo stats --json --fields quota`.
+// Reads local USAGE_CACHE only; no credentials are read and no vendor RPC is called.
 export function usage() {
-  let u = null;
-  try {
-    if (Date.now() - statSync(USAGE_CACHE).mtimeMs < USAGE_TTL_MS)
-      u = JSON.parse(readFileSync(USAGE_CACHE, 'utf8'));
-  } catch {}
-  if (u) return u;
-  const cred = devinCredentials();
-  const server = (cred.api_server_url ?? 'https://server.codeium.com').replace(/\/+$/, '');
-  try {
-    const body = JSON.stringify({
-      metadata: { apiKey: cred.windsurf_api_key, ideName: 'devin', ideVersion: '3000.11.3', extensionVersion: '3000.11.3', locale: 'en' },
-    });
-    const r = spawnSync('curl', ['-sS', '-m', '8', '-X', 'POST', `${server}/exa.seat_management_pb.SeatManagementService/GetUserStatus`,
-      '-H', 'content-type: application/json', '-H', 'Connect-Protocol-Version: 1', '--data-binary', body], { encoding: 'utf8', timeout: 12_000, windowsHide: true });
-    const ps = JSON.parse(r.stdout)?.userStatus?.planStatus;
-    if (!ps) throw new Error('no planStatus');
-    const info = ps.planInfo ?? {};
-    u = {
-      daily: ps.dailyQuotaRemainingPercent,
-      weekly: ps.weeklyQuotaRemainingPercent,
-      monthlyCredits: info.monthlyPromptCredits,
-      availableCredits: ps.availablePromptCredits,
-      overageMicros: ps.overageBalanceMicros,
-      dailyReset: ps.dailyQuotaResetAtUnix,
-      weeklyReset: ps.weeklyQuotaResetAtUnix,
-      planEnd: ps.planEnd,
-    };
-    mkdirSync(STATE_DIR, { recursive: true });
-    writeFileSync(USAGE_CACHE, JSON.stringify(u));
-    return u;
-  } catch {
-    try { return JSON.parse(readFileSync(USAGE_CACHE, 'utf8')); } catch { return null; }
-  }
+  try { return JSON.parse(readFileSync(USAGE_CACHE, 'utf8')); } catch { return null; }
 }
 
 export function git(args, cwd) {

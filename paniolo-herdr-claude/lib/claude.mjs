@@ -136,39 +136,9 @@ function readLive() {
 
 let refreshing = false;
 
-// Fire-and-forget: callers paint with whatever they have and pick the new
-// numbers up on a later tick.
-export function refreshUsageSoon() {
-  if (refreshing || env.CLAUDE_STATUS_NO_FETCH === '1') return;
-  // Node 18 is where global fetch lands. On anything older the footer runs on
-  // Claude Code's cached reading instead of failing.
-  if (typeof fetch !== 'function') return;
-  const live = readLive();
-  if (live && Date.now() - (live.fetchedAtMs ?? 0) < LIVE_TTL_MS) return;
-  let token = null;
-  try { token = oauthToken(); } catch {}
-  if (!token) return;
-  refreshing = true;
-  try {
-  fetch(USAGE_URL, {
-    headers: {
-      authorization: `Bearer ${token}`,
-      'anthropic-beta': OAUTH_BETA,
-      accept: 'application/json',
-    },
-    signal: AbortSignal.timeout(8000),
-  })
-    .then(r => (r.ok ? r.json() : null))
-    .then(body => {
-      const utilization = body?.utilization ?? body;
-      if (!utilization || typeof utilization !== 'object') return;
-      mkdirSync(STATE_DIR, { recursive: true });
-      writeFileSync(LIVE_CACHE, JSON.stringify({ fetchedAtMs: Date.now(), utilization }));
-    })
-    .catch(() => {})
-    .finally(() => { refreshing = false; });
-  } catch { refreshing = false; }
-}
+// Retired: live OAuth usage fetches moved to `paniolo-quota` + `paniolo stats --json --fields quota`.
+// This plugin no longer reads Claude Code credentials or calls unpublished Anthropic endpoints.
+export function refreshUsageSoon() {}
 
 // ------------------------------------------------------------------ quota
 

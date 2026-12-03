@@ -3,7 +3,7 @@
 // (claude-status:<target>) names the Claude Code pane it mirrors; if that
 // label is missing it falls back to the Claude pane in its own tab.
 import { env } from 'node:process';
-import { panioloStats, panioloLine, dirtySeg } from './lib/paniolo-stats.mjs';
+import { panioloStats, panioloLine, panioloQuota, triggerQuotaRefresh, dirtySeg } from './lib/paniolo-stats.mjs';
 import {
   herdr, fmtTok, fmtDur, fmtWhen, repoRoot, TICK_MS,
 } from './lib/core.mjs';
@@ -100,7 +100,10 @@ function limitsLine(q, width) {
 
 function frame(p, width) {
   if (!p) return { sig: '', lines: ['claude - no pane', '', '', '', ''] };
-  const q = quotaWindows();
+  const statsRoot = p.cwd && repoRoot(p.cwd);
+  const statsEntry = panioloStats(statsRoot);
+  if (statsRoot) triggerQuotaRefresh(statsRoot, 'claude');
+  const q = panioloQuota(statsEntry, 'claude') ?? quotaWindows();
   const snap = paneSnapshot(p);
   const { title } = statusline(p, snap, quotaSeg(q));
 
