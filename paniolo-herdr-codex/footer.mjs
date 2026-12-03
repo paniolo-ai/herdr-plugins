@@ -3,7 +3,7 @@
 // (paniolo-codex:<target>) names the Codex pane it mirrors; if that
 // label is missing it falls back to the Codex pane in its own tab.
 import { env } from 'node:process';
-import { panioloStats, panioloLine, dirtySeg } from './lib/paniolo-stats.mjs';
+import { panioloStats, panioloLine, panioloQuota, triggerQuotaRefresh, dirtySeg } from './lib/paniolo-stats.mjs';
 import {
   herdr, fmtTok, fmtDur, fmtWhen, repoRoot, TICK_MS,
 } from './lib/core.mjs';
@@ -102,7 +102,10 @@ function limitsLine(q, width) {
 function frame(p, width) {
   if (!p) return { sig: '', lines: ['codex - no pane', '', '', '', ''] };
   const snap = paneSnapshot(p);
-  const q = quotaWindows(snap);
+  const statsRoot = p.cwd && repoRoot(p.cwd);
+  const statsEntry = panioloStats(statsRoot);
+  if (statsRoot) triggerQuotaRefresh(statsRoot, 'codex');
+  const q = panioloQuota(statsEntry, 'codex') ?? quotaWindows(snap);
   const { title } = statusline(p, snap, quotaSeg(q));
 
   // Session totals come from an incremental walk of the transcript, so a

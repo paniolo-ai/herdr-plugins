@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { env } from 'node:process';
-import { panioloStats, panioloLine, dirtySeg } from './lib/paniolo-stats.mjs';
+import { panioloStats, panioloLine, panioloQuota, triggerQuotaRefresh, dirtySeg } from './lib/paniolo-stats.mjs';
 import {
   herdr, readTranscript, transcriptPath, fmtTok, fmtDur,
   repoRoot, TICK_MS, USAGE_CACHE,
@@ -71,30 +71,49 @@ function frame(p) {
     } catch {}
   }
 
+  const statsRoot = p?.cwd && repoRoot(p.cwd);
+  const statsEntry = panioloStats(statsRoot);
+  if (statsRoot) triggerQuotaRefresh(statsRoot, 'devin');
+
   let quota = '', spent = '';
-  const u = readUsageCache();
-  if (u) {
+  const pq = panioloQuota(statsEntry, 'devin');
+  if (pq?.windows?.length) {
     const parts = [];
-    const now = Math.floor(Date.now() / 1000);
-    if (u.daily != null) {
-      let d = `daily ${u.daily}%`;
-      const r = u.dailyReset && fmtDur(u.dailyReset - now);
-      if (r) d += ` (${r})`;
-      parts.push(d);
+    const now = Date.now();
+    for (const w of pq.windows) {
+      const name = w.label === 'W' ? 'weekly' : w.label;
+      const pct = w.pct == null ? '?' : `${Math.max(0, 100 - w.pct)}%`;
+      let seg = `${name} ${pct}`;
+      const r = w.resetMs > now && fmtDur((w.resetMs - now) / 1000);
+      if (r) seg += ` (${r})`;
+      parts.push(seg);
     }
-    if (u.weekly != null) {
-      let w = `weekly ${u.weekly}%`;
-      const r = u.weeklyReset && fmtDur(u.weeklyReset - now);
-      if (r) w += ` (${r})`;
-      parts.push(w);
-    }
-    if (u.monthlyCredits > 0)
-      parts.push(`monthly ${Math.floor(100 * u.availableCredits / u.monthlyCredits)}%`);
     if (parts.length) quota = `quota ${parts.join(' - ')}`;
-    if (u.overageMicros != null && Number(u.overageMicros) !== 0) {
-      spent = `spent $${Math.abs(Number(u.overageMicros) / 1e6).toFixed(2)}`;
-      const r = u.planEnd && fmtDur((Date.parse(u.planEnd) - Date.now()) / 1000);
-      if (r) spent += ` (${r} left)`;
+  } else {
+    const u = readUsageCache();
+    if (u) {
+      const parts = [];
+      const now = Math.floor(Date.now() / 1000);
+      if (u.daily != null) {
+        let d = `daily ${u.daily}%`;
+        const r = u.dailyReset && fmtDur(u.dailyReset - now);
+        if (r) d += ` (${r})`;
+        parts.push(d);
+      }
+      if (u.weekly != null) {
+        let w = `weekly ${u.weekly}%`;
+        const r = u.weeklyReset && fmtDur(u.weeklyReset - now);
+        if (r) w += ` (${r})`;
+        parts.push(w);
+      }
+      if (u.monthlyCredits > 0)
+        parts.push(`monthly ${Math.floor(100 * u.availableCredits / u.monthlyCredits)}%`);
+      if (parts.length) quota = `quota ${parts.join(' - ')}`;
+      if (u.overageMicros != null && Number(u.overageMicros) !== 0) {
+        spent = `spent $${Math.abs(Number(u.overageMicros) / 1e6).toFixed(2)}`;
+        const r = u.planEnd && fmtDur((Date.parse(u.planEnd) - Date.now()) / 1000);
+        if (r) spent += ` (${r} left)`;
+      }
     }
   }
 

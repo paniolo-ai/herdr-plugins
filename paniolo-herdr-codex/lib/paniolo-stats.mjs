@@ -4,9 +4,11 @@ import { delimiter, join } from 'node:path';
 import { env, platform } from 'node:process';
 
 const POLL_MS = 10_000;
-const FIELDS = 'stale,qmd.inventory,qmd.maintenance,qmd.health,qmd.retrieval,git.workingTree,storage,operations';
+const QUOTA_REFRESH_MS = 300_000;
+const FIELDS = 'stale,qmd.inventory,qmd.maintenance,qmd.health,qmd.retrieval,git.workingTree,storage,operations,quota';
 const REPO_FIELDS = 'stale,scan,wiki,git.workingTree,storage';
 const snapshots = new Map();
+const quotaRefreshAt = new Map();
 
 function childEnv(root) {
   const next = { ...env };
@@ -169,4 +171,72 @@ export function dirtySeg(roots) {
     }
   }
   return parts.length ? `dirty ${parts.join(' - ')}` : '';
+}
+
+/** Extract normalized quota windows for one agent from a stats snapshot. */
+export function panioloQuota(entry, agent, now = Date.now()) {
+  const agents = domain(entry, 'workspace', 'quota')?.data?.agents;
+  if (!Array.isArray(agents)) return null;
+  const match = agents.find(item => item?.agent === agent);
+  const reading = match?.reading;
+  if (!reading || !Array.isArray(reading.windows) || !reading.windows.length) return null;
+
+  const observedMs = Date.parse(reading.observedAt ?? '') || 0;
+  const ageMs = observedMs > 0
+    ? Math.max(0, now - observedMs)
+    : (typeof reading.ageSeconds === 'number' ? reading.ageSeconds * 1000 : null);
+
+  const windows = reading.windows.map(w => {
+    const label = w.name === '5h'
+      ? '5h'
+      : w.name === 'day'
+        ? 'daily'
+        : w.name === 'week'
+          ? (w.group ? `W ${w.group}` : 'W')
+          : (w.group ? `${w.name} ${w.group}` : String(w.name ?? ''));
+    const resetMs = Date.parse(w.resetsAt ?? '') || 0;
+    const expired = w.expired === true || (resetMs > 0 && resetMs <= now);
+    const pct = expired || typeof w.usedPercent !== 'number' ? null : Math.round(w.usedPercent);
+    return {
+      label,
+      pct,
+      resetMs: expired ? 0 : resetMs,
+      rolledAtMs: expired ? resetMs : 0,
+      nextResetMs: 0,
+      lastPct: null,
+      expired,
+      resets: w.resets ?? null,
+      note: w.note ?? null,
+    };
+  });
+
+  return {
+    windows,
+    ageMs,
+    live: true,
+    availability: match.availability ?? 'available',
+    error: match.error ?? null,
+    spend: null,
+  };
+}
+
+/** Trigger an asynchronous, throttled `paniolo quota` refresh without blocking. */
+export function triggerQuotaRefresh(root, agent) {
+  if (!root || !agent) return;
+  const key = `${root}:${agent}`;
+  const last = quotaRefreshAt.get(key) ?? 0;
+  if (Date.now() - last < QUOTA_REFRESH_MS) return;
+  quotaRefreshAt.set(key, Date.now());
+  try {
+    const command = platform === 'win32' ? 'paniolo.cmd' : 'paniolo';
+    const child = spawn(command, ['quota', '--agent', agent, '--max-age', '300'], {
+      cwd: root,
+      env: childEnv(root),
+      windowsHide: true,
+      shell: platform === 'win32',
+      stdio: 'ignore',
+    });
+    child.on('error', () => {});
+    child.unref?.();
+  } catch {}
 }
